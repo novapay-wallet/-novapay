@@ -14,7 +14,7 @@ The plugin requires WordPress 6.4 or newer and PHP 7.4 or newer. It uses the act
 ## Security and operations
 
 - The inbox and its REST routes require the WordPress `manage_options` capability and use the core REST cookie/nonce checks.
-- Customer access uses a cryptographically random bearer token. Only its SHA-256 hash is stored; the token expires after 30 days and is sent in request bodies, never query strings. The customer receives an email link with the token in the URL fragment (not sent to the web server); access to that mailbox grants access to the conversation.
+- Customer access uses a cryptographically random bearer token. Only its SHA-256 hash is stored; the token expires after 30 days and is sent in request bodies, never query strings. The customer receives an email link with the token in the URL fragment (not sent to the web server); only WordPress page-ID parameters are retained from the referring page. Access to that mailbox grants access to the conversation.
 - Customer write endpoints validate and limit input, include a honeypot, and apply per-IP transient rate limits. Configure HTTPS and reliable WordPress backups before collecting customer data.
 - The customer's access token is kept in the current browser tab's `sessionStorage` and can be restored from the emailed link. Customer email ownership is not verified, so the email address must not be treated as proof of identity.
 - Inbox updates are polled every 15 seconds. Browser notifications are optional and require the administrator to grant permission; this is not a WebSocket or guaranteed push-notification service.
