@@ -75,6 +75,26 @@
     }).format(date);
   }
 
+  function apiEndpoint(path) {
+    const parts = path.split("?", 2);
+    const route = parts[0].replace(/^\/+/, "");
+    const endpoint = new URL(config.apiUrl, document.baseURI);
+    if (endpoint.searchParams.has("rest_route")) {
+      const baseRoute = endpoint.searchParams.get("rest_route") || "/";
+      endpoint.searchParams.set(
+        "rest_route",
+        baseRoute.replace(/\/+$/, "") + "/" + route
+      );
+    } else {
+      endpoint.pathname = endpoint.pathname.replace(/\/+$/, "") + "/" + route;
+    }
+
+    new URLSearchParams(parts[1] || "").forEach(function (value, key) {
+      endpoint.searchParams.set(key, value);
+    });
+    return endpoint.toString();
+  }
+
   async function request(path, options) {
     const settings = options || {};
     const headers = { Accept: "application/json" };
@@ -85,7 +105,7 @@
 
     let response;
     try {
-      response = await fetch(config.apiUrl + path, {
+      response = await fetch(apiEndpoint(path), {
         method: settings.method || "GET",
         credentials: "same-origin",
         headers: headers,
@@ -167,6 +187,7 @@
         send.disabled = true;
         send.textContent = words.loading || "Carregando…";
         const data = Object.fromEntries(new FormData(form).entries());
+        if (config.widgetUrl) data.widget_url = config.widgetUrl;
         try {
           const created = await request("conversations", { method: "POST", body: data });
           ticket = { id: created.id, token: created.token };
