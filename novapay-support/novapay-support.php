@@ -2,7 +2,7 @@
 /**
  * Plugin Name: NovaPay Support
  * Description: Atendimento ao cliente com caixa de entrada privada, histórico de conversas e widget para WordPress.
- * Version: 1.0.0
+ * Version: 1.1.0
  * Requires at least: 6.4
  * Requires PHP: 7.4
  * Text Domain: novapay-support
@@ -13,7 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 final class NovaPay_Support {
-	const VERSION = '1.0.0';
+	const VERSION = '1.1.0';
 	const REST_NAMESPACE = 'novapay/v1';
 	const TOKEN_LIFETIME = 30 * DAY_IN_SECONDS;
 
@@ -21,11 +21,21 @@ final class NovaPay_Support {
 	 * Register WordPress hooks.
 	 */
 	public static function init() {
+		add_action( 'plugins_loaded', array( __CLASS__, 'maybe_upgrade' ), 1 );
 		add_action( 'rest_api_init', array( __CLASS__, 'register_routes' ) );
 		add_action( 'admin_menu', array( __CLASS__, 'register_admin_page' ) );
 		add_action( 'admin_enqueue_scripts', array( __CLASS__, 'enqueue_admin_assets' ) );
 		add_action( 'wp_enqueue_scripts', array( __CLASS__, 'enqueue_frontend_assets' ) );
 		add_shortcode( 'novapay_support', array( __CLASS__, 'render_widget' ) );
+	}
+
+	/**
+	 * Run table and status migrations after a plugin update.
+	 */
+	public static function maybe_upgrade() {
+		if ( self::VERSION !== get_option( 'novapay_support_db_version' ) ) {
+			self::activate();
+		}
 	}
 
 	/**
@@ -69,6 +79,9 @@ final class NovaPay_Support {
 
 		dbDelta( $conversations_sql );
 		dbDelta( $messages_sql );
+		if ( false === $wpdb->query( "UPDATE {$conversations} SET status = 'resolved' WHERE status = 'closed'" ) ) {
+			wp_die( esc_html__( 'Não foi possível atualizar os status dos atendimentos.', 'novapay-support' ) );
+		}
 		update_option( 'novapay_support_db_version', self::VERSION );
 	}
 
@@ -243,6 +256,7 @@ final class NovaPay_Support {
 			'mode'     => $mode,
 			'apiUrl'   => esc_url_raw( rest_url( self::REST_NAMESPACE . '/' ) ),
 			'restNonce' => 'admin' === $mode ? wp_create_nonce( 'wp_rest' ) : '',
+			'adminUserId' => 'admin' === $mode ? get_current_user_id() : 0,
 			'strings'  => self::strings(),
 		);
 
@@ -270,20 +284,21 @@ final class NovaPay_Support {
 			'sendMessage'         => __( 'Enviar mensagem', 'novapay-support' ),
 			'newConversation'     => __( 'Iniciar atendimento', 'novapay-support' ),
 			'conversationCreated' => __( 'Atendimento iniciado. Você pode continuar esta conversa nesta sessão do navegador.', 'novapay-support' ),
-			'conversationClosed'  => __( 'Este atendimento foi encerrado.', 'novapay-support' ),
 			'open'                => __( 'Aberta', 'novapay-support' ),
-			'closed'              => __( 'Encerrada', 'novapay-support' ),
+			'pending'             => __( 'Pendente', 'novapay-support' ),
+			'resolved'            => __( 'Resolvida', 'novapay-support' ),
+			'statusOpen'          => __( 'Aberta', 'novapay-support' ),
+			'statusPending'       => __( 'Pendente', 'novapay-support' ),
+			'statusResolved'      => __( 'Resolvida', 'novapay-support' ),
 			'adminTitle'          => __( 'Atendimento NovaPay', 'novapay-support' ),
 			'adminSubtitle'       => __( 'Conversas de clientes em um só lugar.', 'novapay-support' ),
 			'openTickets'         => __( 'Abertas', 'novapay-support' ),
 			'allTickets'          => __( 'Todas', 'novapay-support' ),
-			'closedTickets'       => __( 'Encerradas', 'novapay-support' ),
 			'noConversations'     => __( 'Nenhuma conversa por aqui.', 'novapay-support' ),
 			'chooseConversation'  => __( 'Selecione uma conversa para ver o histórico.', 'novapay-support' ),
 			'adminReply'          => __( 'Escreva sua resposta…', 'novapay-support' ),
 			'reply'               => __( 'Responder', 'novapay-support' ),
-			'closeConversation'   => __( 'Encerrar atendimento', 'novapay-support' ),
-			'reopenConversation'  => __( 'Reabrir atendimento', 'novapay-support' ),
+			'conversationStatus'  => __( 'Status do atendimento', 'novapay-support' ),
 			'enableNotifications' => __( 'Ativar notificações', 'novapay-support' ),
 			'notificationDenied'  => __( 'As notificações estão bloqueadas nas permissões do navegador.', 'novapay-support' ),
 			'customer'            => __( 'Cliente', 'novapay-support' ),
@@ -475,9 +490,6 @@ final class NovaPay_Support {
 		if ( is_wp_error( $conversation ) ) {
 			return $conversation;
 		}
-		if ( 'closed' === $conversation->status ) {
-			return self::error( __( 'Este atendimento foi encerrado. Inicie uma nova conversa para receber ajuda.', 'novapay-support' ), 409 );
-		}
 		if ( ! self::allow_request( 'reply', 20, 10 * MINUTE_IN_SECONDS ) ) {
 			return self::error( __( 'Muitas mensagens. Aguarde alguns minutos e tente novamente.', 'novapay-support' ), 429 );
 		}
@@ -535,7 +547,7 @@ final class NovaPay_Support {
 		global $wpdb;
 
 		$status = $request->get_param( 'status' );
-		if ( ! in_array( $status, array( 'open', 'closed', 'all' ), true ) ) {
+		if ( ! in_array( $status, array( 'open', 'pending', 'resolved', 'all' ), true ) ) {
 			return self::error( __( 'Filtro de atendimento inválido.', 'novapay-support' ), 400 );
 		}
 		$page   = max( 1, min( 1000, absint( $request->get_param( 'page' ) ) ) );
@@ -642,9 +654,12 @@ final class NovaPay_Support {
 
 		$updated = $wpdb->update(
 			self::conversations_table(),
-			array( 'updated_at' => $now ),
+			array(
+				'status'     => 'pending',
+				'updated_at' => $now,
+			),
 			array( 'id' => $id ),
-			array( '%s' ),
+			array( '%s', '%s' ),
 			array( '%d' )
 		);
 		if ( false === $updated || false === $wpdb->query( 'COMMIT' ) ) {
@@ -656,7 +671,7 @@ final class NovaPay_Support {
 	}
 
 	/**
-	 * Change a conversation's open/closed state.
+	 * Change a conversation's workflow state.
 	 *
 	 * @param WP_REST_Request $request Incoming request.
 	 * @return WP_REST_Response|WP_Error
@@ -671,7 +686,7 @@ final class NovaPay_Support {
 
 		$data   = self::request_data( $request );
 		$status = isset( $data['status'] ) ? sanitize_key( $data['status'] ) : '';
-		if ( ! in_array( $status, array( 'open', 'closed' ), true ) ) {
+		if ( ! in_array( $status, array( 'open', 'pending', 'resolved' ), true ) ) {
 			return self::error( __( 'Status de atendimento inválido.', 'novapay-support' ), 400 );
 		}
 

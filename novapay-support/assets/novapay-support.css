@@ -61,7 +61,7 @@
 }
 
 .nps-notification-button,
-.nps-status-button,
+.nps-status-select,
 .nps-link-button {
   min-height: 37px;
   padding: 8px 12px;
@@ -76,14 +76,14 @@
 }
 
 .nps-notification-button:hover,
-.nps-status-button:hover,
+.nps-status-select:hover,
 .nps-link-button:hover {
   border-color: #b6c7cb;
   background: #f9fbfb;
 }
 
 .nps-notification-button:disabled,
-.nps-status-button:disabled,
+.nps-status-select:disabled,
 .nps-primary:disabled {
   cursor: wait;
   opacity: .65;
@@ -177,6 +177,18 @@
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.nps-unread-indicator {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 9px;
+  background: var(--nps-brand-pale);
+  color: var(--nps-brand-dark);
+  font-size: 9px;
+  font-weight: 700;
+  vertical-align: 1px;
 }
 
 .nps-conversation-top time,
@@ -620,6 +632,12 @@
 
   .nps-notification-button {
     max-width: 125px;
+    font-size: 10px;
+  }
+
+  .nps-status-select {
+    max-width: 125px;
+    padding: 7px 8px;
     font-size: 10px;
   }
 

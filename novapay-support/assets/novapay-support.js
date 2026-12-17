@@ -284,10 +284,13 @@
             body: { id: ticket.id, token: ticket.token }
           });
           status.className = "nps-thread-status";
-          status.textContent = thread.status === "closed"
-            ? (words.conversationClosed || "Este atendimento foi encerrado.")
-            : (thread.subject || "");
-          form.hidden = thread.status === "closed";
+          const statusLabel = thread.status === "resolved"
+            ? (words.statusResolved || "Resolvida")
+            : thread.status === "pending"
+              ? (words.statusPending || "Pendente")
+              : (words.statusOpen || "Aberta");
+          status.textContent = (thread.subject || "") + " · " + statusLabel;
+          form.hidden = false;
           const wasNearBottom = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 80;
           messages.replaceChildren();
           thread.messages.forEach(function (item) {
@@ -373,6 +376,8 @@
     let selectedId = null;
     let conversations = [];
     let seenMessages = new Map();
+    const readStorageKey = "novapaySupportRead:" + (config.adminUserId || "admin");
+    let readMessages = loadReadMessages();
     let initialized = false;
     let suppressNotificationsOnce = false;
     let loadingList = false;
@@ -383,8 +388,9 @@
 
     const filterOptions = [
       ["open", words.openTickets || "Abertas"],
+      ["pending", words.pending || "Pendentes"],
+      ["resolved", words.resolved || "Resolvidas"],
       ["all", words.allTickets || "Todas"],
-      ["closed", words.closedTickets || "Encerradas"]
     ];
     filterOptions.forEach(function (option) {
       const filterButton = button(option[1], "nps-filter-button");
@@ -421,6 +427,38 @@
       showToast.timer = window.setTimeout(function () { toast.hidden = true; }, 5000);
     }
 
+    function loadReadMessages() {
+      try {
+        const saved = JSON.parse(window.localStorage.getItem(readStorageKey) || "{}");
+        return new Map(
+          Object.keys(saved).map(function (id) { return [Number(id), Number(saved[id])]; })
+        );
+      } catch (error) {
+        return new Map();
+      }
+    }
+
+    function markRead(conversationId, messageId) {
+      readMessages.set(Number(conversationId), Number(messageId));
+      try {
+        window.localStorage.setItem(readStorageKey, JSON.stringify(Object.fromEntries(readMessages)));
+      } catch (error) {
+        // The inbox still works when browser storage is unavailable.
+      }
+    }
+
+    function isUnread(conversation) {
+      return conversation.lastSender === "customer" &&
+        Number(conversation.lastMessageId) > (readMessages.get(Number(conversation.id)) || 0);
+    }
+
+    window.addEventListener("storage", function (event) {
+      if (event.key === readStorageKey) {
+        readMessages = loadReadMessages();
+        renderList();
+      }
+    });
+
     function notifyIncoming(conversation) {
       const titleText = "NovaPay · " + (conversation.name || words.customer);
       const bodyText = conversation.subject + ": " + (conversation.lastMessage || "");
@@ -453,10 +491,10 @@
           items.forEach(function (item) {
             const previousId = seenMessages.get(item.id);
             if (previousId !== undefined && item.lastMessageId > previousId && item.lastSender === "customer") {
-              notifyIncoming(item);
+              if (item.id !== selectedId || document.hidden) notifyIncoming(item);
             } else if (previousId === undefined && item.lastSender === "customer") {
               const isNewTicket = !conversations.some(function (oldItem) { return oldItem.id === item.id; });
-              if (isNewTicket) notifyIncoming(item);
+              if (isNewTicket && (item.id !== selectedId || document.hidden)) notifyIncoming(item);
             }
           });
         }
@@ -478,7 +516,7 @@
         renderList();
         if (selectedId && conversations.some(function (item) { return item.id === selectedId; })) {
           const selected = conversations.find(function (item) { return item.id === selectedId; });
-          if (!loadingThread && Number(selected.lastMessageId) > displayedMessageId) loadThread(selectedId, false);
+          if (!loadingThread) loadThread(selectedId, false);
         } else if (!selectedId) {
           showWelcome();
         } else {
@@ -515,10 +553,11 @@
           item.classList.toggle("is-selected", conversation.id === selectedId);
           item.setAttribute("aria-pressed", conversation.id === selectedId ? "true" : "false");
           const top = element("div", "nps-conversation-top");
-          top.append(
-            element("strong", "nps-conversation-name", conversation.name),
-            element("time", "", formatDate(conversation.updatedAt))
-          );
+          const name = element("strong", "nps-conversation-name", conversation.name);
+          if (isUnread(conversation)) {
+            name.append(element("span", "nps-unread-indicator", "Nova"));
+          }
+          top.append(name, element("time", "", formatDate(conversation.updatedAt)));
           item.append(top);
           item.append(element("div", "nps-conversation-subject", conversation.subject));
           item.append(element("div", "nps-conversation-preview", conversation.lastMessage || ""));
@@ -562,6 +601,8 @@
         const conversation = conversations.find(function (item) { return item.id === id; });
         if (!conversation) return;
         displayedMessageId = messages.length ? Number(messages[messages.length - 1].id) : 0;
+        markRead(id, displayedMessageId);
+        renderList();
         const shouldStickToBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 90;
         renderThread(conversation, messages);
         if (showLoading || shouldStickToBottom) thread.scrollTop = thread.scrollHeight;
@@ -584,27 +625,34 @@
       );
       customer.querySelector("a").href = "mailto:" + encodeURIComponent(conversation.email);
       customer.querySelector("a").textContent = conversation.email;
-      const statusButton = button(
-        conversation.status === "open"
-          ? (words.closeConversation || "Encerrar atendimento")
-          : (words.reopenConversation || "Reabrir atendimento"),
-        "nps-status-button"
-      );
-      statusButton.addEventListener("click", async function () {
-        statusButton.disabled = true;
-        const nextStatus = conversation.status === "open" ? "closed" : "open";
+      const statusSelect = document.createElement("select");
+      statusSelect.className = "nps-status-select";
+      statusSelect.setAttribute("aria-label", words.conversationStatus || "Status do atendimento");
+      [
+        ["open", words.statusOpen || "Aberta"],
+        ["pending", words.statusPending || "Pendente"],
+        ["resolved", words.statusResolved || "Resolvida"]
+      ].forEach(function (option) {
+        const node = element("option", "", option[1]);
+        node.value = option[0];
+        node.selected = conversation.status === option[0];
+        statusSelect.append(node);
+      });
+      statusSelect.addEventListener("change", async function () {
+        statusSelect.disabled = true;
         try {
           await request("admin/conversations/" + conversation.id + "/status", {
             method: "POST",
-            body: { status: nextStatus }
+            body: { status: statusSelect.value }
           });
           await loadConversations(false);
         } catch (error) {
           showToast(error.message);
-          statusButton.disabled = false;
+          statusSelect.disabled = false;
+          statusSelect.value = conversation.status;
         }
       });
-      panelHeader.append(customer, statusButton);
+      panelHeader.append(customer, statusSelect);
       panel.append(panelHeader, element("div", "nps-selected-subject", conversation.subject));
       const history = element("div", "nps-admin-messages");
       history.setAttribute("aria-label", "Histórico da conversa");
