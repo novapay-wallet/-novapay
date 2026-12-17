@@ -2,7 +2,7 @@
 /**
  * Plugin Name: NovaPay Support
  * Description: Atendimento ao cliente com caixa de entrada privada, histórico de conversas e widget para WordPress.
- * Version: 1.0.0
+ * Version: 1.0.1
  * Requires at least: 6.4
  * Requires PHP: 7.4
  * Text Domain: novapay-support
@@ -13,7 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 final class NovaPay_Support {
-	const VERSION = '1.0.0';
+	const VERSION = '1.0.1';
 	const REST_NAMESPACE = 'novapay/v1';
 	const TOKEN_LIFETIME = 30 * DAY_IN_SECONDS;
 
@@ -199,10 +199,10 @@ final class NovaPay_Support {
 	 * Load customer assets before the theme renders its header.
 	 */
 	public static function enqueue_frontend_assets() {
-		global $post;
+		$queried_object = get_queried_object();
 
-		if ( $post instanceof WP_Post && has_shortcode( $post->post_content, 'novapay_support' ) ) {
-			self::enqueue_app_assets( 'customer' );
+		if ( $queried_object instanceof WP_Post && has_shortcode( $queried_object->post_content, 'novapay_support' ) ) {
+			self::enqueue_app_assets( 'customer', get_permalink( $queried_object ) );
 		}
 	}
 
@@ -224,7 +224,7 @@ final class NovaPay_Support {
 	 *
 	 * @param string $mode Either "admin" or "customer".
 	 */
-	private static function enqueue_app_assets( $mode ) {
+	private static function enqueue_app_assets( $mode, $widget_url = '' ) {
 		wp_enqueue_style(
 			'novapay-support',
 			plugin_dir_url( __FILE__ ) . 'assets/novapay-support.css',
@@ -243,12 +243,17 @@ final class NovaPay_Support {
 			'mode'     => $mode,
 			'apiUrl'   => esc_url_raw( rest_url( self::REST_NAMESPACE . '/' ) ),
 			'restNonce' => 'admin' === $mode ? wp_create_nonce( 'wp_rest' ) : '',
+			'widgetUrl' => 'customer' === $mode && $widget_url ? esc_url_raw( $widget_url ) : '',
 			'strings'  => self::strings(),
 		);
 
+		$config_json = wp_json_encode(
+			$config,
+			JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
+		);
 		wp_add_inline_script(
 			'novapay-support',
-			'window.NovaPaySupportConfig = ' . wp_json_encode( $config ) . ';',
+			'window.NovaPaySupportConfig = ' . $config_json . ';',
 			'before'
 		);
 	}
@@ -375,7 +380,8 @@ final class NovaPay_Support {
 			$wpdb->query( 'ROLLBACK' );
 			return self::error( __( 'Não foi possível salvar seu atendimento.', 'novapay-support' ), 500 );
 		}
-		$ticket_url = self::customer_ticket_url( $token, $conversation_id );
+		$widget_url = isset( $data['widget_url'] ) && is_string( $data['widget_url'] ) ? esc_url_raw( $data['widget_url'] ) : '';
+		$ticket_url = self::customer_ticket_url( $token, $conversation_id, $widget_url );
 		$email_sent = wp_mail(
 			$email,
 			sprintf( __( 'Atendimento NovaPay #%d', 'novapay-support' ), $conversation_id ),
@@ -405,10 +411,10 @@ final class NovaPay_Support {
 	 * @param int    $conversation_id Conversation identifier.
 	 * @return string
 	 */
-	private static function customer_ticket_url( $token, $conversation_id ) {
+	private static function customer_ticket_url( $token, $conversation_id, $widget_url = '' ) {
 		$home_url   = home_url( '/' );
 		$referer    = isset( $_SERVER['HTTP_REFERER'] ) ? esc_url_raw( wp_unslash( $_SERVER['HTTP_REFERER'] ) ) : '';
-		$page_url   = $referer ? wp_validate_redirect( $referer, $home_url ) : $home_url;
+		$page_url   = $widget_url ? wp_validate_redirect( $widget_url, $home_url ) : ( $referer ? wp_validate_redirect( $referer, $home_url ) : $home_url );
 		$home_parts = wp_parse_url( $home_url );
 		$page_parts = wp_parse_url( $page_url );
 
